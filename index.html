@@ -2,11 +2,12 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>Mini Geometry Dash - Fixed Edition</title>
+<title>Mini Geometry Dash - Level Edition</title>
 <style>
   body { margin:0; overflow:hidden; background:#1a1a1a; font-family:sans-serif; }
   canvas { display:block; margin:0 auto; background:#0f0f0f; }
   #ui { position:absolute; top:15px; left:15px; color:#fff; font-size:28px; pointer-events:none; text-shadow: 2px 2px 5px #000; }
+  #level { position:absolute; top:15px; right:15px; color:#fff; font-size:28px; pointer-events:none; text-shadow: 2px 2px 5px #000; }
   #startScreen, #gameOver {
     position:absolute; inset:0; background:rgba(0,0,0,0.9); color:#fff; text-align:center;
     display:flex; flex-direction:column; justify-content:center; align-items:center;
@@ -18,7 +19,8 @@
 </head>
 <body>
 <div id="ui">Score: <span id="score">0</span></div>
-<div id="startScreen">CLICK OR TAP TO PLAY<br><span style="font-size:24px; margin-top:20px;">SPACE / CLICK = JUMP</span></div>
+<div id="level">Level: <span id="levelNum">1</span></div>
+<div id="startScreen">CLICK OR TAP TO PLAY<br><span style="font-size:24px; margin-top:20px;">SPACE / CLICK = JUMP<br>SHIFT = PAUSE</span></div>
 <div id="gameOver" style="display:none;">
   <div>GAME OVER!</div>
   <div style="font-size:32px; margin:15px;">Score: <span id="finalScore">0</span></div>
@@ -34,11 +36,13 @@ canvas.height = 400;
 
 let score = 0;
 let gameRunning = false;
+let paused = false;
+let level = 1;
+let speed = 4;
 let player = { x: 120, y: 200, size: 40, vy: 0, onGround: false, color: '#00ffff' };
 let platforms = [];
 let spikes = [];
 let jumpPads = [];
-let speed = 4;
 
 // Create floating platform
 function createPlatform(x, y, w = 100, h = 30) {
@@ -57,7 +61,11 @@ function createJumpPad(x) {
 
 function resetGame() {
   score = 0;
+  level = 1;
+  speed = 4;
+  paused = false;
   document.getElementById('score').textContent = '0';
+  document.getElementById('levelNum').textContent = '1';
   player.y = canvas.height - 100;
   player.vy = 0;
   player.onGround = true;
@@ -65,32 +73,25 @@ function resetGame() {
   spikes = [];
   jumpPads = [];
   
-  // No initial ground platform needed - floor is always collidable
-  
-  // Generate level
+  // Generate initial level
   let x = 800;
   for (let i = 0; i < 50; i++) {
-    // Random gap size (more space!)
     x += 300 + Math.random() * 250;
 
-    // 60% chance of platform in air
     if (Math.random() < 0.6) {
       let py = canvas.height - 180 - Math.random() * 100;
       let pw = 80 + Math.random() * 120;
       platforms.push(createPlatform(x, py, pw, 30));
     }
 
-    // Ground spikes sometimes
     if (Math.random() < 0.4) {
       spikes.push(createSpike(x + 50));
     }
 
-    // Jump pads occasionally
     if (Math.random() < 0.25) {
       jumpPads.push(createJumpPad(x - 100));
     }
 
-    // Sometimes a low platform on floor level
     if (Math.random() < 0.3) {
       platforms.push(createPlatform(x + 100, canvas.height - 90, 120, 30));
     }
@@ -98,7 +99,7 @@ function resetGame() {
 }
 
 function jump() {
-  if (!gameRunning) return;
+  if (!gameRunning || paused) return;
   if (player.onGround) {
     player.vy = -16;
     player.onGround = false;
@@ -106,7 +107,13 @@ function jump() {
 }
 
 document.addEventListener('keydown', e => {
-  if (e.code === 'Space') { e.preventDefault(); if (!gameRunning) startGame(); else jump(); }
+  if (e.code === 'Space') {
+    e.preventDefault();
+    if (!gameRunning) startGame();
+    else jump();
+  } else if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && gameRunning) {
+    paused = !paused;
+  }
 });
 canvas.addEventListener('click', () => { if (!gameRunning) startGame(); else jump(); });
 canvas.addEventListener('touchstart', e => { e.preventDefault(); if (!gameRunning) startGame(); else jump(); });
@@ -125,6 +132,7 @@ function restart() {
 
 function gameOver() {
   gameRunning = false;
+  paused = false;
   document.getElementById('finalScore').textContent = Math.floor(score);
   document.getElementById('gameOver').style.display = 'flex';
 }
@@ -141,7 +149,7 @@ function update() {
 
   player.onGround = false;
 
-  // Platform collision (stand on top)
+  // Platform collisions (land on top)
   for (let p of platforms) {
     if (rectCollision(player, p) && player.vy >= 0 && player.y <= p.y) {
       player.y = p.y - player.size;
@@ -150,7 +158,7 @@ function update() {
     }
   }
 
-  // Always collide with infinite floor
+  // Infinite floor collision
   const floorY = canvas.height - 60;
   if (player.y + player.size > floorY && player.vy >= 0 && player.y < floorY) {
     player.y = floorY - player.size;
@@ -158,14 +166,15 @@ function update() {
     player.onGround = true;
   }
 
-  // Spike collision
+  // Spike collisions (death)
   for (let s of spikes) {
     if (rectCollision(player, s)) {
       gameOver();
+      return;
     }
   }
 
-  // Jump pad
+  // Jump pads
   for (let pad of jumpPads) {
     if (!pad.used && rectCollision(player, pad)) {
       player.vy = -24;
@@ -173,36 +182,50 @@ function update() {
     }
   }
 
-  // Fall death (if somehow below floor, e.g., future pits)
+  // Fall death
   if (player.y > canvas.height) {
     gameOver();
+    return;
   }
 
-  // Move world
+  // Move world left
   platforms.forEach(p => p.x -= speed);
   spikes.forEach(s => s.x -= speed);
   jumpPads.forEach(j => j.x -= speed);
 
-  // Score
-  score += 0.2;
+  // Score (scales with speed)
+  score += speed / 20;
   document.getElementById('score').textContent = Math.floor(score);
+
+  // Level up
+  let newLevel = Math.floor(score / 200) + 1;
+  if (newLevel > level) {
+    level = newLevel;
+    speed = 4 + (level - 1) * 1.5;
+    document.getElementById('levelNum').textContent = level;
+  }
 
   // Clean old objects
   platforms = platforms.filter(p => p.x + p.w > -100);
   spikes = spikes.filter(s => s.x + s.w > -100);
   jumpPads = jumpPads.filter(j => j.x + j.w > -100);
 
-  // Generate new terrain
-  if (platforms.length === 0 || platforms[platforms.length - 1].x < canvas.width) {
-    let lastX = platforms.length ? platforms[platforms.length - 1].x + platforms[platforms.length - 1].w : 900;
+  // Generate new terrain ahead
+  const buffer = 1200;
+  if (!platforms.length || platforms[platforms.length - 1].x + platforms[platforms.length - 1].w < canvas.width + buffer) {
+    let lastX = platforms.length ? platforms[platforms.length - 1].x + platforms[platforms.length - 1].w : canvas.width;
     lastX += 250 + Math.random() * 300;
 
     if (Math.random() < 0.7) {
       let py = canvas.height - 180 - Math.random() * 120;
       platforms.push(createPlatform(lastX, py, 90 + Math.random() * 100, 30));
     }
-    if (Math.random() < 0.4) spikes.push(createSpike(lastX + 50));
-    if (Math.random() < 0.25) jumpPads.push(createJumpPad(lastX - 80));
+    if (Math.random() < 0.4) {
+      spikes.push(createSpike(lastX + 50));
+    }
+    if (Math.random() < 0.25) {
+      jumpPads.push(createJumpPad(lastX - 80));
+    }
     if (Math.random() < 0.3) {
       platforms.push(createPlatform(lastX + 100, canvas.height - 90, 120, 30));
     }
@@ -221,7 +244,7 @@ function draw() {
     ctx.stroke();
   }
 
-  // Ground line (always full screen)
+  // Infinite ground
   ctx.fillStyle = '#333';
   ctx.fillRect(0, canvas.height - 60, canvas.width, 60);
 
@@ -230,15 +253,17 @@ function draw() {
   platforms.forEach(p => {
     ctx.fillRect(p.x, p.y, p.w, p.h);
     ctx.strokeStyle = '#666';
+    ctx.lineWidth = 2;
     ctx.strokeRect(p.x, p.y, p.w, p.h);
   });
 
   // Spikes
+  ctx.lineWidth = 1;
   spikes.forEach(s => {
     ctx.fillStyle = '#ff3333';
     ctx.beginPath();
     ctx.moveTo(s.x, s.y + s.h);
-    ctx.lineTo(s.x + s.w/2, s.y);
+    ctx.lineTo(s.x + s.w / 2, s.y);
     ctx.lineTo(s.x + s.w, s.y + s.h);
     ctx.closePath();
     ctx.fill();
@@ -250,32 +275,55 @@ function draw() {
       ctx.fillStyle = '#ffff00';
       ctx.fillRect(pad.x, pad.y, pad.w, pad.h);
       ctx.fillStyle = '#000';
-      ctx.font = '20px Arial';
-      ctx.fillText('↑', pad.x + pad.w/2 - 10, pad.y + 20);
+      ctx.font = 'bold 20px Arial';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('↑', pad.x + pad.w / 2, pad.y + pad.h / 2);
     }
   });
 
-  // Player cube
+  // Player
   ctx.fillStyle = player.color;
   ctx.fillRect(player.x, player.y, player.size, player.size);
   ctx.strokeStyle = '#00cccc';
+  ctx.lineWidth = 2;
   ctx.strokeRect(player.x, player.y, player.size, player.size);
 
   // Eyes
   ctx.fillStyle = '#000';
   ctx.fillRect(player.x + 10, player.y + 10, 8, 8);
   ctx.fillRect(player.x + 22, player.y + 10, 8, 8);
+
+  // Paused overlay
+  if (paused && gameRunning) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 64px Arial';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.shadowColor = '#000000';
+    ctx.shadowBlur = 20;
+    ctx.fillText('PAUSED', canvas.width / 2, canvas.height / 2);
+    ctx.restore();
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.shadowBlur = 0;
+    ctx.lineWidth = 1;
+  }
 }
 
 function loop() {
   if (!gameRunning) return;
-  update();
+  if (!paused) {
+    update();
+  }
   draw();
   requestAnimationFrame(loop);
 }
 
 document.getElementById('startScreen').addEventListener('click', startGame);
-
 </script>
 </body>
 </html>
